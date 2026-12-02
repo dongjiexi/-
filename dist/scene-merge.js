@@ -1,7 +1,7 @@
 /* Merge independently derived nodes with their complete dependency closure. */
 (()=>{
   'use strict';
-  const pointOps=new Set(['point_on','midpoint','inverse','reflect_center','reflect_axis','foot','ellipse_tangent_point','intersection','second_intersection']);
+  const pointOps=new Set(['circle_center','point_on','midpoint','inverse','reflect_center','reflect_axis','foot','ellipse_tangent_point','intersection','second_intersection']);
   function category(node){
     if(node.kind==='point'||pointOps.has(node.op))return 'point';
     if(node.kind==='circle'||node.op==='circle'||node.op==='circumcircle')return 'circle';
@@ -71,7 +71,7 @@
     target.provenance={...target.provenance,derivedIdMap:{...target.provenance?.derivedIdMap,...mapping},mergeWarnings:warnings};
     return selected.size;
   }
-  const auxiliaryOps=new Set(['segment','line','ray','vector','midpoint','distance','angle_measure','angle_bisector','perp_bisector','parallel','perpendicular','foot','circle','circumcircle']);
+  const auxiliaryOps=new Set(['circle_center','segment','line','ray','vector','midpoint','distance','angle_measure','angle_bisector','perp_bisector','parallel','perpendicular','foot','circle','circumcircle']);
   const unordered=new Set(['segment','line','midpoint','distance','perp_bisector','circumcircle']);
   const sameNumber=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=1e-9*Math.max(1,Math.abs(a),Math.abs(b));
   const samePoint=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===2&&b.length===2&&a.every((value,i)=>sameNumber(value,b[i]));

@@ -51,6 +51,20 @@
   const baseSegment = '(?:'+side+')?'+p+p+'的?';
   const namedLine = '(?:直线)?'+capture(named);
   const declarationStart = '(?:^|[,、:：]|因此|所以|可得|可知|则|故|设|记)';
+  const circleName = '([A-Za-zωΩΓγ](?:\\d{1,3})?′?)';
+  const circum = triangle + '的?外接圆';
+  const centerOfTriangle = triangle + '的?(?:外心|外接圆的?圆心)';
+  const circleConstruction = new RegExp('(?:作|画)(?:出)?' + circum +
+    '(?:,?(?:记为|称为|命名为))?(?:(?:圆|⊙)?' + circleName + ')?' +
+    '(?:,?(?:其)?圆心(?:为|是|记为)?(?:点)?' + p + ')?' + relationEnd, 'g');
+  const circleDefinitions = [
+    new RegExp(declarationStart + '(?:圆|⊙)' + circleName + '(?:是|为)' + circum + relationEnd, 'g'),
+    new RegExp(declarationStart + circum + '(?:记为|是|为)(?:圆|⊙)?' + circleName + relationEnd, 'g')
+  ];
+  const centerDefinitions = [
+    new RegExp(declarationStart + '(?:点)?' + p + '(?:是|为)' + centerOfTriangle + relationEnd, 'g'),
+    new RegExp(declarationStart + centerOfTriangle + '(?:记为|是|为)(?:点)?' + p + relationEnd, 'g')
+  ];
   const chordBisectors = [
     new RegExp(declarationStart+baseSegment+divider+'(?:为|是|记为)'+namedLine+relationEnd,'g'),
     new RegExp(declarationStart+namedLine+'(?:是|为)'+baseSegment+divider+relationEnd,'g'),
@@ -75,6 +89,8 @@
 
   function normalize(text) {
     const symbols = text.normalize('NFKC').replace(/\\ell(?![A-Za-z])/g,'l')
+      .replace(/\\(?:triangle|Delta|bigtriangleup)(?![a-z])/g,'△')
+      .replace(/\\(omega|Omega|gamma|Gamma)\b/g,(_,name)=>({omega:'ω',Omega:'Ω',gamma:'γ',Gamma:'Γ'})[name])
       .replace(/\\angle\b/g, '∠').replace(/\\in\b/g, '∈').replace(/\\perp\b/g, '⊥')
       .replace(/\^\s*\{\s*\\prime\s*\}|\^\s*\\prime\b|\^′|\\prime\b|['’]/g, '′')
       .replace(/⟂/g, '⊥')
@@ -161,6 +177,22 @@
     return ends?.length === 2 ? ends.sort().join('') : name;
   }
 
+  function circumcircleRelations(clause) {
+    if (/求证|请证|证明|判断|能否|假定|假使|不妨设|当.+时|不是|不作|勿|不存在|不可能/.test(clause)) return [];
+    const specs = [];
+    const record = (vertices, circle, center, includeCircle) => {
+      if (new Set(vertices).size !== 3) return;
+      if (includeCircle) specs.push({op:'circumcircle', vertices, circle:circle || null});
+      if (center && !vertices.includes(center)) specs.push({op:'circle_center', vertices, point:center});
+    };
+    for (const match of clause.matchAll(circleConstruction)) record(match.slice(1,4),match[4],match[5],true);
+    for (const [i,rule] of circleDefinitions.entries()) for (const match of clause.matchAll(rule))
+      record(i === 0 ? match.slice(2,5) : match.slice(1,4),i === 0 ? match[1] : match[4],null,true);
+    for (const [i,rule] of centerDefinitions.entries()) for (const match of clause.matchAll(rule))
+      record(i === 0 ? match.slice(2,5) : match.slice(1,4),null,i === 0 ? match[1] : match[4],false);
+    return specs;
+  }
+
   function perpendicularFeet(clause) {
     const specs = [];
     for (const [i, pattern] of lineMembership.entries()) {
@@ -201,11 +233,14 @@
       for (const line of normalize(text).split(/[。；;!\n]/).slice(0,120)) {
         const clause = line.replace(/[ \t\r]/g, '');
         if (clause.length > 1200 || negative.test(clause)) continue;
-        for (const spec of [...midpointRelations(clause), ...angleBisectors(clause), ...perpendicularBisectors(clause), ...perpendicularFeet(clause), ...tangentContacts(clause)]) {
-          const key = (spec.op === 'tangent' || spec.op === 'perp_bisector') ? 'line:' + spec.line : 'point:' + spec.point;
+        for (const spec of [...midpointRelations(clause), ...angleBisectors(clause), ...perpendicularBisectors(clause), ...circumcircleRelations(clause), ...perpendicularFeet(clause), ...tangentContacts(clause)]) {
+          const triangleKey = (spec.op === 'circumcircle' || spec.op === 'circle_center') && JSON.stringify([...spec.vertices].sort());
+          const key = spec.op === 'circumcircle' ? 'circle:' + (spec.circle || triangleKey) :
+            (spec.op === 'tangent' || spec.op === 'perp_bisector') ? 'line:' + spec.line : 'point:' + spec.point;
           const signature = spec.op === 'angle_bisector'
             ? JSON.stringify([spec.op, spec.points[1], [spec.points[0], spec.points[2]].sort()])
             : spec.op === 'foot' ? JSON.stringify([spec.op, spec.from, canonicalLine(spec.line)])
+            : triangleKey ? spec.op + triangleKey
             : spec.ends ? JSON.stringify([spec.op, [...spec.ends].sort()]) : JSON.stringify(spec);
           const previous = results.get(key);
           if (previous && previous.signature !== signature) conflicts.add(key);

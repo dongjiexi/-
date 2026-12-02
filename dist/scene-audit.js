@@ -3,7 +3,7 @@
   'use strict';
   const canonical=s=>String(s||'').replace(/\\(?:prime)/g,'′').replace(/'/g,'′').replace(/[_{}\s]/g,'').replace(/[₀₁₂₃₄₅₆₇₈₉]/g,c=>'₀₁₂₃₄₅₆₇₈₉'.indexOf(c)).toUpperCase();
   const plain=s=>String(s||'').replace(/\\(?:left|right|,|;|!)/g,'').replace(/\\(?:triangle|Delta)/g,'△').replace(/\\prime/g,'′').replace(/[_{}$\s]/g,'').replace(/'/g,'′');
-  const pointOps=new Set(['point_on','inverse','midpoint','reflect_axis','reflect_center','foot','ellipse_tangent_point','intersection','second_intersection']);
+  const pointOps=new Set(['circle_center','point_on','inverse','midpoint','reflect_axis','reflect_center','foot','ellipse_tangent_point','intersection','second_intersection']);
   const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y);
   function declared(text){
     // A symbolic family P_n is not a distinct point named P. Numeric indices
@@ -179,6 +179,17 @@
             report.checks.push({label:node.label||node.id,kind:node.op,part:node.part,parts:node.parts,
               passed:cosine<1e-7&&offset<1e-7*(1+length),detail:'直线经过线段中点，且与线段垂直（当前位置）'});
           }
+        }
+        if(node.op==='circle_center'){
+          const circle=engine.resolve(node.refs[0]);
+          // Compare to the defining centre or to the stationary point of the
+          // circle equation, independently of the exported point coordinates.
+          const q=circle?.q;
+          const passed=value.type==='point'&&(circle?.type==='circle'?
+            Math.hypot(value.x-circle.x,value.y-circle.y)<1e-7*(1+circle.r):
+            !!q&&q.A!==0&&q.A===q.C&&q.B===0&&Math.hypot(value.x+q.D/(2*q.A),value.y+q.E/(2*q.A))<1e-7*(1+Math.hypot(value.x,value.y)));
+          report.checks.push({label:node.label||node.id,kind:node.op,part:node.part,parts:node.parts,
+            passed,detail:'标记点与所引用圆的圆心一致（当前位置）'});
         }
         if(node.op==='circumcircle'&&value.type==='circle'){
           const vertices=node.refs.map(ref=>engine.resolve(ref));

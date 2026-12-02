@@ -14,13 +14,13 @@ module.exports=async({page,assert,screenshot})=>{
   await page.locator('.unified-tools > summary').click();
   await page.locator('.unified-tool-content [data-mode="19"]').click();
   await page.locator('.unified-tool-content').getByRole('button',{name:'收起工具'}).click();
-  async function pick(name){
-    const [x,y]=await page.evaluate(pointName=>{
+  async function pick(name,offsetX=0,offsetY=0){
+    const [x,y]=await page.evaluate(([pointName,dx,dy])=>{
       const api=window.DongGeoGebra.getAPI(),raw=api.getViewProperties(1),v=typeof raw==='string'?JSON.parse(raw):raw;
       const rect=[...document.querySelectorAll('#dong-geogebra-applet canvas')].map(c=>c.getBoundingClientRect()).sort((a,b)=>b.width*b.height-a.width*a.height)[0];
-      return [rect.left+(api.getXcoord(pointName)-v.xMin)/v.invXscale*rect.width/v.width,
-        rect.bottom-(api.getYcoord(pointName)-v.yMin)/v.invYscale*rect.height/v.height];
-    },name);
+      return [rect.left+(api.getXcoord(pointName)+dx-v.xMin)/v.invXscale*rect.width/v.width,
+        rect.bottom-(api.getYcoord(pointName)+dy-v.yMin)/v.invYscale*rect.height/v.height];
+    },[name,offsetX,offsetY]);
     await page.mouse.click(x,y);
   }
   await pick(picks[0]);
@@ -34,8 +34,20 @@ module.exports=async({page,assert,screenshot})=>{
     return a.getAllObjectNames().find(n=>!original.includes(n)&&a.getObjectType(n)==='point'&&Math.abs(a.getXcoord(n)-1)<1e-7&&Math.abs(a.getYcoord(n))<1e-7);
   },beforePicking);
   const newMidpoint=await created.jsonValue();
+  // In the same mode, a single click on the circumference constructs the centre.
+  const beforeCirclePick=await page.evaluate(()=>{
+    const api=window.DongGeoGebra.getAPI();api.evalCommand('PickCircle=Circle(PickW,0.75)');
+    return api.getAllObjectNames();
+  });
+  await pick('PickW',0.75,0);
+  const centerHandle=await page.waitForFunction(original=>{
+    const a=window.DongGeoGebra.getAPI();
+    return a.getAllObjectNames().find(n=>!original.includes(n)&&a.getObjectType(n)==='point'&&
+      Math.abs(a.getXcoord(n)-1)<1e-7&&Math.abs(a.getYcoord(n)-1)<1e-7);
+  },beforeCirclePick);
+  const newCenter=await centerHandle.jsonValue();
   await activeTool.getByRole('button',{name:'退出工具'}).click();
-  await page.evaluate(names=>{const a=window.DongGeoGebra.getAPI();names.forEach(n=>a.deleteObject(n));},[newMidpoint,...picks]);
+  await page.evaluate(names=>{const a=window.DongGeoGebra.getAPI();names.forEach(n=>a.deleteObject(n));},[newCenter,'PickCircle',newMidpoint,...picks]);
   for(const selector of ['.unified-tools','.dong-ggb-tools']){
     await page.locator(selector+' > summary').click();
     const button=page.locator(selector+' > div button:visible').first();

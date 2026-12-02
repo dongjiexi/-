@@ -5,7 +5,7 @@ const forbidden = new Set(['__proto__', 'prototype', 'constructor']);
 const name = s => typeof s === 'string' && !forbidden.has(s) && /^[A-Za-z][A-Za-z0-9_₀₁₂₃′']{0,12}$/.test(s);
 const id = s => typeof s === 'string' && !forbidden.has(s) && /^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(s);
 const text = (s, max=6000) => typeof s === 'string' ? s.slice(0,max) : '';
-const arity = {angle_bisector:3, angle_measure:3, perp_bisector:2, circumcircle:3, line:2, segment:2, ray:2, vector:2, midpoint:2, inverse:2, reflect_center:2, parallel:2, perpendicular:2, foot:2, tangent:2, normal:2, ellipse_tangent_point:2, intersection:2, second_intersection:3, circle:2, point_on:1, line_angle:1, reflect_axis:1, distance:2};
+const arity = {circle_center:1, angle_bisector:3, angle_measure:3, perp_bisector:2, circumcircle:3, line:2, segment:2, ray:2, vector:2, midpoint:2, inverse:2, reflect_center:2, parallel:2, perpendicular:2, foot:2, tangent:2, normal:2, ellipse_tangent_point:2, intersection:2, second_intersection:3, circle:2, point_on:1, line_angle:1, reflect_axis:1, distance:2};
 
 
 const trim=text;
@@ -73,7 +73,7 @@ export function safeConstructionScene(raw, {partIndexes}={}) {
     return sceneScope(item);
   };
   const labels=new Set(scene.dynamicLine?scene.dynamicIntersectionLabels:[]), ids=new Set(), nodes=[];
-  const pointOps=new Set(['point_on','midpoint','inverse','reflect_center','reflect_axis','foot','ellipse_tangent_point','intersection','second_intersection']);
+  const pointOps=new Set(['circle_center','point_on','midpoint','inverse','reflect_center','reflect_axis','foot','ellipse_tangent_point','intersection','second_intersection']);
   const reserve=(node)=>{
     if(!id(node.id)||ids.has(node.id)){warn('对象标识无效或重复：'+text(node.id,48));return false;}
     ids.add(node.id);return true;
@@ -171,11 +171,12 @@ export function safeConstructionScene(raw, {partIndexes}={}) {
   // Checking existence alone permits e.g. midpoint([$conic,$conic]) and a
   // tangent to a point. Such data cannot be interpreted as a valid graph.
   const allById=new Map([...scene.lines,...nodes].map(n=>[n.id,n]));
-  const refType=ref=>ref==='$conic'?'curve':ref==='$dynamic'?'line':ref.startsWith('feature:')&&known(ref.slice(8))?'point':pointOps.has(allById.get(ref)?.op)?'point':['circle','circumcircle'].includes(allById.get(ref)?.op)?'curve':['distance','angle_measure'].includes(allById.get(ref)?.op)?'measure':allById.has(ref)?'line':null;
-  const signatures={angle_bisector:['point','point','point'],angle_measure:['point','point','point'],perp_bisector:['point','point'],circumcircle:['point','point','point'],line:['point','point'],segment:['point','point'],ray:['point','point'],vector:['point','point'],midpoint:['point','point'],inverse:['point','point'],reflect_center:['point','point'],circle:['point','point'],distance:['point','point'],reflect_axis:['point'],line_angle:['point'],parallel:['point','line'],perpendicular:['point','line'],foot:['point','line'],tangent:['point','curve'],normal:['point','curve'],ellipse_tangent_point:['point','curve'],intersection:['shape','shape'],second_intersection:['point','line','curve'],point_on:['shape']};
+  const refType=ref=>ref==='$conic'?(scene.type==='circle'?'circle':'curve'):ref==='$dynamic'?'line':ref.startsWith('feature:')&&known(ref.slice(8))?'point':pointOps.has(allById.get(ref)?.op)?'point':['circle','circumcircle'].includes(allById.get(ref)?.op)?'circle':['distance','angle_measure'].includes(allById.get(ref)?.op)?'measure':allById.has(ref)?'line':null;
+  const signatures={circle_center:['circle'],angle_bisector:['point','point','point'],angle_measure:['point','point','point'],perp_bisector:['point','point'],circumcircle:['point','point','point'],line:['point','point'],segment:['point','point'],ray:['point','point'],vector:['point','point'],midpoint:['point','point'],inverse:['point','point'],reflect_center:['point','point'],circle:['point','point'],distance:['point','point'],reflect_axis:['point'],line_angle:['point'],parallel:['point','line'],perpendicular:['point','line'],foot:['point','line'],tangent:['point','curve'],normal:['point','curve'],ellipse_tangent_point:['point','curve'],intersection:['shape','shape'],second_intersection:['point','line','curve'],point_on:['shape']};
   for(const node of nodes)node.refs.forEach((ref,index)=>{
     const actual=refType(ref),expected=signatures[node.op]?.[index];
-    if(actual&&expected&&(expected==='shape'?!['curve','line'].includes(actual):expected!==actual))warn(node.label+' 的引用对象类型不符合 '+node.op+' 构造。');
+    const fits=actual===expected||expected==='curve'&&actual==='circle'||expected==='shape'&&['curve','circle','line'].includes(actual);
+    if(actual&&expected&&!fits)warn(node.label+' 的引用对象类型不符合 '+node.op+' 构造。');
   });
   const byId=new Map(nodes.map(n=>[n.id,n])),done=new Set(),active=new Set();
   const visit=key=>{if(active.has(key)){warn('构造存在循环依赖：'+key);return;}if(done.has(key))return;active.add(key);for(const ref of byId.get(key)?.refs||[])if(byId.has(ref))visit(ref);active.delete(key);done.add(key);};

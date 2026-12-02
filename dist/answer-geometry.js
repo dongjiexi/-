@@ -2,7 +2,7 @@
  * No eval, invented coordinates, guessed loci or mathematical proof claims. */
 (function(root){
   'use strict';
-  const pointOps=new Set(['point_on','midpoint','inverse','reflect_axis','reflect_center','foot','ellipse_tangent_point','intersection','second_intersection']);
+  const pointOps=new Set(['point_on','midpoint','inverse','reflect_axis','reflect_center','foot','ellipse_tangent_point','intersection','second_intersection','circle_center']);
   const token='([A-Z](?:[0-9₀₁₂₃₄₅₆₇₈₉]+)?[′]?)';
   const pointName=token.slice(1,-1),alias='[a-z](?:[A-Z]|[0-9₀₁₂₃₄₅₆₇₈₉]{1,3})?[′]?',lineName='(?:'+pointName+pointName+'|'+alias+')';
   const lineOps=new Set(['line','segment','ray','parallel','perpendicular','line_angle','angle_bisector','perp_bisector','tangent','normal']),lineKinds=new Set(['line','slope','vertical','through_points']);
@@ -18,6 +18,9 @@
     const used=new Set(all().map(n=>n.id).filter(Boolean));
     const blockedAliases=new Set(),aliasKey=(part,name)=>String(part.index??'all')+'\0'+canonical(name);
     const awaitingDividers=new Set();
+    const blockedCircles=new Set();
+    const circleName=name=>String(name??'').normalize('NFKC').replace(/[_{}\s]/g,'').replace(/['’]/g,'′');
+    const circleKey=(part,name)=>String(part.index??'all')+'\0'+circleName(name);
     const usableLineName=(part,name)=>!blockedAliases.has(aliasKey(part,name))&&!awaitingDividers.has(aliasKey(part,name));
     const blockedPoints=new Set();let activePart=null;
     const unique=stem=>{let id=stem,i=1;while(used.has(id))id=stem+'-'+i++;used.add(id);return id;};
@@ -92,11 +95,12 @@
         const deferredRef=(ref,seen=new Set())=>{if(seen.has(ref)||seen.size>=20)return false;seen.add(ref);const upstream=all().find(n=>n.id===ref);return upstream?.deferredConstruction===true||upstream?.refs?.some(r=>deferredRef(r,new Set(seen)));};
         const latentIntersection=node.op==='intersection'&&refs.length===2&&refs[0]!==refs[1]&&inputs.every(v=>v?.type==='line');
         const coincidentEnds=node.op==='perp_bisector'&&refs[0]!==refs[1]&&inputs.every(v=>v?.type==='point');
-        const dependencyTypes={segment:['point','point'],line:['point','point'],midpoint:['point','point'],perp_bisector:['point','point'],reflect_axis:['point'],reflect_center:['point','point'],foot:['point','line'],angle_bisector:['point','point','point'],intersection:['line','line']},types=dependencyTypes[node.op];
+        const flatTriangle=node.op==='circumcircle'&&new Set(refs).size===3&&inputs.every(v=>v?.type==='point');
+        const dependencyTypes={segment:['point','point'],line:['point','point'],midpoint:['point','point'],perp_bisector:['point','point'],reflect_axis:['point'],reflect_center:['point','point'],foot:['point','line'],angle_bisector:['point','point','point'],intersection:['line','line'],circumcircle:['point','point','point'],circle_center:['circle']},types=dependencyTypes[node.op];
         const deferred=types&&refs.length===types.length&&inputs.some((v,i)=>!v&&deferredRef(refs[i]))&&inputs.every((v,i)=>v?v.type===types[i]:deferredRef(refs[i]));
-        if(!latentIntersection&&!coincidentEnds&&!deferred){scene.objects.pop();pending(part,node.label,'当前构型无法构造，未猜测坐标或方程');return null;}
+        if(!latentIntersection&&!coincidentEnds&&!flatTriangle&&!deferred){scene.objects.pop();pending(part,node.label,'当前构型无法构造，未猜测坐标或方程');return null;}
         item.deferredConstruction=true;
-        const reason=coincidentEnds?'两端点当前重合，分开后自动重算中垂线':latentIntersection?'两条已知直线当前没有唯一有限交点；保留依赖，构型恢复后自动重算':'所依赖的构造当前不可用，构型恢复后自动重算';
+        const reason=flatTriangle?'三点当前重合、共线或接近共线，调整顶点后自动重算外接圆':coincidentEnds?'两端点当前重合，分开后自动重算中垂线':latentIntersection?'两条已知直线当前没有唯一有限交点；保留依赖，构型恢复后自动重算':'所依赖的构造当前不可用，构型恢复后自动重算';
         pending(part,node.label,reason);
       }
       report.added.push({id:item.id,label:item.label,...scope(part)});return item;
@@ -164,6 +168,37 @@
       const parents=[bisector.id,side.id];
       if(!checkExisting(part,target,'intersection',parents,{angleSide:true}))add(part,{op:'intersection',refs:parents,branch:0,label:target,angleSide:true});
     }
+    function addCircumcircle(part,spec){
+      if(spec.point&&blockedPoints.has(aliasKey(part,spec.point))||spec.circle&&blockedCircles.has(circleKey(part,spec.circle)))return;
+      const refs=spec.vertices.map(name=>relationPoint(part,name));
+      const label=spec.circle||'△'+spec.vertices.join('')+' 的外接圆';
+      if(!refs.every(Boolean)||new Set(refs).size!==3)return;
+      const sameTriangle=n=>n.op==='circumcircle'&&n.refs?.length===3&&refs.every(ref=>n.refs.includes(ref));
+      const sameName=n=>[n.label,...(Array.isArray(n.aliases)?n.aliases:[])].some(name=>circleName(name)===circleName(spec.circle));
+      const scoped=all().filter(n=>inPart(n,part));
+      // Circle and point names are separate: e.g. circle O with center O.
+      const named=spec.circle?scoped.filter(n=>n.kind!=='point'&&!pointOps.has(n.op)&&sameName(n)):[];
+      if(named.length>1||named.length&&!sameTriangle(named[0])||spec.circle&&scene.showConic!==false&&mainCurve===canonical(spec.circle)){
+        blockedCircles.add(circleKey(part,spec.circle));
+        pending(part,spec.circle,'已有同名曲线或直线，无法确认它依赖这三个顶点',true);
+        return;
+      }
+      const candidates=scoped.filter(sameTriangle);
+      if(!named.length&&candidates.length>1){pending(part,spec.point||label,'已有多个相同三点的外接圆，请确认要引用的圆',true);return;}
+      const circle=named[0]||candidates[0]||add(part,{op:'circumcircle',refs,label});
+      if(!circle)return;
+      if(spec.circle&&!sameName(circle)){
+        if(!owned(circle)){pending(part,spec.circle,'已有三点外接圆使用其他名称，请核对圆名',true);return;}
+        circle.aliases||=[];
+        if(circle.aliases.length<12)circle.aliases.push(spec.circle);
+      }
+      if(!circle.id)circle.id=unique('answer-ref-circle');
+      share(part,circle);
+      if(spec.point){
+        if(!checkExisting(part,spec.point,'circle_center',[circle.id]))
+          add(part,{op:'circle_center',refs:[circle.id],label:spec.point});
+      }
+    }
     function addMidpoint(part,spec){
       const refs=spec.ends.map(name=>relationPoint(part,name));
       if(!refs.every(Boolean)){
@@ -188,7 +223,8 @@
       const inferred=root.DongAnswerRelations?.collect(texts);
       for(const spec of inferred?.specs||[])if(spec.op==='perp_bisector')awaitingDividers.add(aliasKey(part,spec.line));
       for(const {kind,label} of inferred?.conflicts||[]){
-        (kind==='line'?blockedAliases:blockedPoints).add(aliasKey(part,label));
+        if(kind==='circle')blockedCircles.add(circleKey(part,label));
+        else (kind==='line'?blockedAliases:blockedPoints).add(aliasKey(part,label));
         pending(part,label,'本问对同一对象给出了不同的构造关系，请核对',true);
       }
       // Midpoints/feet may feed later constructions; re-read only this bounded
@@ -197,11 +233,16 @@
         .filter(spec=>spec.op==='tangent'&&!matchesMain(spec)).map(spec=>canonical(spec.point))));
       for(let pass=0;pass<4;pass++){
         const before=report.added.length;
+        // Named circles take precedence over anonymous references to the same
+        // three vertices, even if the center was mentioned first in the text.
+        for(const spec of inferred?.specs||[])if(spec.op==='circumcircle'&&spec.circle)addCircumcircle(part,spec);
         for(const spec of inferred?.specs||[]){
           if(spec.op==='midpoint'){
             if(!blockedPoints.has(aliasKey(part,spec.point)))addMidpoint(part,spec);
           }else if(spec.op==='perp_bisector'){
             addPerpendicularBisector(part,spec);
+          }else if(spec.op==='circle_center'||spec.op==='circumcircle'){
+            if(!spec.circle)addCircumcircle(part,spec);
           }else if(spec.op==='angle_bisector'){
             if(!blockedPoints.has(aliasKey(part,spec.point)))addBisector(part,spec.points,spec.point);
           }else if(spec.op==='foot'){
@@ -281,6 +322,10 @@
         if(report.added.length===before)break;
       }
       for(const spec of inferred?.specs||[]){
+        if((spec.op==='circumcircle'||spec.op==='circle_center')&&!spec.vertices.every(name=>relationPoint(part,name))){
+          if(spec.point)blockedPoints.add(aliasKey(part,spec.point));
+          pending(part,spec.point||spec.circle||'△'+spec.vertices.join('')+' 的外接圆','外接圆的三个顶点尚未唯一定位',true);
+        }
         if(spec.op==='perp_bisector'&&awaitingDividers.has(aliasKey(part,spec.line))&&!blockedAliases.has(aliasKey(part,spec.line)))
           pending(part,spec.line,'中垂线依赖尚未确定，请核对两端点',true);
       }

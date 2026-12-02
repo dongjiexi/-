@@ -27,6 +27,19 @@ assert(audit.inspect({type:'circle',r:1,showDynamic:false},'直线l经过原点'
     raw.constructions[1].refs[0]='bis';
     assert.equal(safeConstructionScene(raw).valid,false,'A line cannot be used as an angle endpoint');
   });
+  check(()=>{
+    const raw={type:'circle',r:2,h:4,k:-5,points:{P:[7,1]},constructions:[
+      {id:'center',op:'circle_center',refs:['$conic'],label:'H'},
+      {id:'segment',op:'segment',refs:['center','feature:P'],label:'HP'}
+    ]};
+    const accepted=safeConstructionScene(raw);
+    assert.equal(accepted.valid,true,JSON.stringify(accepted.warnings));
+    const center=audit.frame(accepted.scene,construct).engine.resolve('center');
+    assert.deepEqual([center.x,center.y],[4,-5]);
+    assert(audit.inspect(accepted.scene,'',[],construct).checks.some(c=>c.kind==='circle_center'&&c.passed));
+    assert.equal(safeConstructionScene({...raw,type:'ellipse',a:3,b:2}).valid,false);
+    raw.constructions[0].refs=['feature:P'];assert.equal(safeConstructionScene(raw).valid,false);
+  });
   check(()=>{const raw={type:'circle',r:3,points:{U:[-2,0],V:[2,0],W:[0,2]},constructions:[{id:'bis',op:'perp_bisector',refs:['feature:U','feature:V'],label:'l'},{id:'circ',op:'circumcircle',refs:['feature:U','feature:V','feature:W'],label:'c'},{id:'bound',op:'point_on',refs:['circ'],t:0,label:'T'}]};const result=safeConstructionScene(raw);assert.equal(result.valid,true,JSON.stringify(result.warnings));assert.equal(result.scene.objects.length,3);raw.constructions[1].refs[2]='bis';assert.equal(safeConstructionScene(raw).valid,false,'Circle requires three points, not a line');});
   check(()=>{const scene={type:'circle',r:3,objects:[{id:'p',kind:'point',label:'P',x:1,y:2},{id:'q',kind:'point',label:'Q',x:2,y:1}],points:{P:[1,2]}};audit.prepare(scene,'已知f(1)=2，点P(1,2)。\n（1）求圆的方程。\n（2）连接PQ，点Q(2,1)。',[{index:1,body:'求圆的方程。'},{index:2,body:'连接PQ，点Q(2,1)。'}]);assert(!scene.objects[0].parts,'Function argument must not truncate shared givens');assert(!scene.pointParts.P);assert.deepEqual(Array.from(scene.objects[1].parts),[2]);});
   check(()=>{const scene={type:'circle',r:3,objects:[{id:'p',kind:'point',label:'P',x:1,y:2}],points:{}};audit.prepare(scene,'在（1）的条件下，点P(1,2)满足公共约束。',[{index:2,body:'连接PA。'}]);assert(!scene.objects[0].parts,'A reference is not a new question heading');});

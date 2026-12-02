@@ -37,6 +37,9 @@ module.exports=async({page,context,assert,screenshot})=>{
   await page.reload();await page.waitForFunction(()=>JSON.parse(document.querySelector('#sceneJson').value).objects?.some(o=>o.op==='circumcircle'));
   if(!await page.locator('[data-construct="tangent"]').isVisible())await page.locator('#toolboxToggle').click();
   await install(model);box=await page.locator('#canvas').boundingBox();scale=Math.max(10.5/box.width,7.6/box.height);
+  await page.locator('[data-construct="circle_center"]').click();await click(-3,0);
+  assert.equal((await constructed('circle_center')).length,0,'An ellipse with unequal axes has no circle-center construction');
+  assert.match(await page.locator('#dragHint').innerText(),/圆周/);
   await page.locator('[data-construct="tangent"]').click();await click(-3,0);
   await move(3/Math.sqrt(2),Math.sqrt(2));assert.match(await page.locator('#snapStatus').innerText(),/切线预览/);
   await click(3/Math.sqrt(2),Math.sqrt(2));
@@ -55,6 +58,10 @@ module.exports=async({page,context,assert,screenshot})=>{
 
   // Native circle tangent/normal construction also participates in in-place editing.
   await install({...model,objects:[{id:'c',kind:'circle',h:0,k:0,r:1,label:'C1',source:'user',visible:true}]});
+  await page.locator('[data-construct="circle_center"]').click();await click(-1,0);await click(-1,0);
+  const centers=await constructed('circle_center');
+  assert.equal(centers.length,1,'Clicking the same circumference twice reselects the center');
+  assert.deepEqual(centers[0].refs,['c']);
   await page.locator('[data-construct="tangent"]').click();await click(-1,0);await click(Math.SQRT1_2,Math.SQRT1_2);
   const circlePoint=(await constructed('point_on'))[0],circleTangent=(await constructed('tangent'))[0];
   assert.deepEqual(circleTangent.refs,[circlePoint.id,'c']);

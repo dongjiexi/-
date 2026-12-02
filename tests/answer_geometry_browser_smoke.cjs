@@ -125,13 +125,18 @@ module.exports=async({page,context,assert,screenshot})=>{
   const medianStep='MC 是三角形 ABC 的中线。';
   const bisectorStep='直线l是线段AB的垂直平分线。';
   const crossingStep='直线l与直线AC交于点K。';
-  answer.parts[0].steps=[medianStep,bisectorStep,crossingStep,'以 C 为原点，数量积为 1−3x−4y，由柯西不等式得范围为 [−4,6]。'];
+  const circleStep='作△ABC的外接圆。';
+  const centerStep='记H为△ABC的外心。';
+  const radiusStep='连接AH。';
+  answer.parts[0].steps=[medianStep,bisectorStep,crossingStep,circleStep,centerStep,radiusStep,'以 C 为原点，数量积为 1−3x−4y，由柯西不等式得范围为 [−4,6]。'];
   await page.locator('#question').fill('2022 年北京卷第 10 题\n'+input.question);
   await page.locator('#solveButton').click();
   const medianButton=page.locator('#solution li').filter({hasText:medianStep}).locator('[data-step-graph-index]');
   await medianButton.click();
   assert.equal(await medianButton.getAttribute('aria-pressed'),'true');
-  const diagram=(await savedSolution()).scene;
+  const {scene:diagram,sceneAudit:audit}=await savedSolution();
+  assert.deepEqual(audit.answerMissing,[],'All named points in the displayed solution should be available');
+  assert.deepEqual(audit.invalid,[],'The displayed constructions must be valid at the starting positions');
   const middle=diagram.objects.find(item=>item.label==='M'&&item.op==='midpoint');
   const median=diagram.objects.find(item=>item.op==='segment'&&item.refs.includes(middle?.id)&&item.refs.includes('feature:C'));
   assert(middle&&median,'Page solve installs a midpoint and the segment to the opposite vertex');
@@ -144,17 +149,28 @@ module.exports=async({page,context,assert,screenshot})=>{
   assert.deepEqual([...axis.refs].sort(),['feature:A','feature:B']);
   const crossing=diagram.objects.find(item=>item.op==='intersection'&&item.label==='K');
   assert(crossing?.refs.includes(axis.id),'K must reference the actual perpendicular bisector');
-  for(const [step,id] of [[bisectorStep,axis.id],[crossingStep,crossing.id]]){
+  const circles=diagram.objects.filter(item=>item.op==='circumcircle');
+  assert.equal(circles.length,1,'The circumcenter step must reuse the circle from the preceding step');
+  const [circumcircle]=circles;
+  assert.deepEqual([...circumcircle.refs].sort(),['feature:A','feature:B','feature:C']);
+  const center=diagram.objects.find(item=>item.op==='circle_center'&&item.label==='H');
+  assert.deepEqual(center?.refs,[circumcircle.id],'The center must refer to the auxiliary circle, not the primary unit circle');
+  const radius=diagram.objects.find(item=>item.op==='segment'&&item.refs.includes(center.id)&&item.refs.includes('feature:A'));
+  assert(radius,'The following step must use the constructed center in AH');
+  let previousButton=medianButton;
+  for(const [step,id] of [[bisectorStep,axis.id],[crossingStep,crossing.id],[circleStep,circumcircle.id],[centerStep,center.id],[radiusStep,radius.id]]){
     const button=page.locator('#solution li').filter({hasText:step}).locator('[data-step-graph-index]');
     await button.click();
     assert.equal(await button.getAttribute('aria-pressed'),'true');
+    assert.equal(await previousButton.getAttribute('aria-pressed'),'false');
     assert((await page.evaluate(()=>window.DongBoardStep.snapshot())).ids.includes(id),'Step button should highlight '+id);
+    previousButton=button;
   }
-  const constructionState=()=>page.locator('#sceneJson').evaluate((element,{middle,median,axis,crossing})=>{
+  const constructionState=()=>page.locator('#sceneJson').evaluate((element,ids)=>{
     const scene=JSON.parse(element.value),{engine}=window.DongSceneAudit.frame(scene,window.DongConstruct);
-    return {a:engine.resolve('feature:A'),b:engine.resolve('feature:B'),m:engine.resolve(middle),cm:engine.resolve(median),axis:engine.resolve(axis),k:engine.resolve(crossing)};
-  },{middle:middle.id,median:median.id,axis:axis.id,crossing:crossing.id});
-  const checkConstructions=({a,b,m,cm,axis,k})=>{
+    return Object.fromEntries(Object.entries(ids).map(([name,id])=>[name,engine.resolve(id)]));
+  },{a:'feature:A',b:'feature:B',c:'feature:C',m:middle.id,cm:median.id,axis:axis.id,k:crossing.id,circle:circumcircle.id,h:center.id,ah:radius.id});
+  const checkConstructions=({a,b,c,m,cm,axis,k,circle,h,ah})=>{
     assert(Math.abs(m.x-(a.x+b.x)/2)<1e-8&&Math.abs(m.y-(a.y+b.y)/2)<1e-8);
     assert(Math.abs(cm.o.x+cm.d.x-m.x)<1e-8&&Math.abs(cm.o.y+cm.d.y-m.y)<1e-8);
     assert(Math.abs((b.x-a.x)*axis.d.x+(b.y-a.y)*axis.d.y)<1e-8,'The bisector must stay perpendicular');
@@ -162,8 +178,16 @@ module.exports=async({page,context,assert,screenshot})=>{
     assert.equal(k.type,'point');
     assert(Math.abs(k.y)<1e-8,'K lies on AC, the x-axis');
     assert(Math.abs(Math.hypot(k.x-a.x,k.y-a.y)-Math.hypot(k.x-b.x,k.y-b.y))<1e-8,'K must stay equidistant from A and B');
+    assert.equal(circle?.type,'circle');
+    assert.equal(h?.type,'point');
+    assert(Math.hypot(h.x-circle.x,h.y-circle.y)<1e-8);
+    for(const vertex of [a,b,c])assert(Math.abs(Math.hypot(vertex.x-h.x,vertex.y-h.y)-circle.r)<1e-8,'Every vertex must remain one radius from H');
+    const start=ah.o,end={x:start.x+ah.d.x,y:start.y+ah.d.y};
+    const near=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y)<1e-8;
+    assert((near(start,a)&&near(end,h))||(near(start,h)&&near(end,a)),'AH must follow H');
   };
   const beforeDrag=await constructionState();checkConstructions(beforeDrag);
+  assert(Math.abs(beforeDrag.h.x-1.5)<1e-8&&Math.abs(beforeDrag.h.y-2)<1e-8);
   await page.locator('#unrestrictedMove').click();
   await canvas.scrollIntoViewIfNeeded();
   const where=await page.evaluate(()=>window.DongBoardLabels.snapshot().placements.find(p=>p.names?.includes('B')));
@@ -175,6 +199,7 @@ module.exports=async({page,context,assert,screenshot})=>{
   const afterDrag=await constructionState();checkConstructions(afterDrag);
   assert(Math.abs(afterDrag.m.x-beforeDrag.m.x)>.1,'The midpoint must actually move');
   assert(Math.abs(afterDrag.k.x-beforeDrag.k.x)>.1,'The intersection must move with the bisector');
+  assert(Math.hypot(afterDrag.h.x-beforeDrag.h.x,afterDrag.h.y-beforeDrag.h.y)>.01,'The circumcenter must move with the vertex');
   await page.locator('#unrestrictedMove').click();
   assert.deepEqual(await constructionState(),beforeDrag);
 };

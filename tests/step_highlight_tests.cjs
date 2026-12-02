@@ -43,6 +43,18 @@ const relations=[
   {id:'fixed-line',label:'P 的定直线',relation:'fixed-line'}
 ];
 const ids=(text,items=relations)=>Array.from(link.select(text,items).ids);
+const circleABC={id:'outerABC',label:'辅助圆1',relation:'circumcircle',ends:['C','A','B']};
+const centerABC={id:'centerABC',label:'H',relation:'circle_center',ends:['A','B','C']};
+const circleABD={...circleABC,id:'outerABD',label:'辅助圆2',ends:['A','B','D']};
+assert.deepEqual(ids('作△ABC的外接圆。',[circleABD,circleABC,centerABC]),['outerABC']);
+assert.deepEqual(ids('记H为△CAB的外心。',[circleABC,circleABD,centerABC]),['centerABC']);
+assert.deepEqual(ids('记H为△ABD的外心。',[centerABC]),[],'Do not highlight a namesake from another triangle');
+assert.deepEqual(ids('作△ABC的外接圆。',[circleABC,{...circleABC,id:'copy'}]),[],'Two visible matching circles are ambiguous');
+assert.deepEqual(ids('记H为△ABC的外心。',[centerABC,{id:'other',label:'H'}]),[],'A duplicate point name must not identify a center');
+const sameLabel=[{...circleABC,label:'O'},{...centerABC,label:'O'}];
+assert.deepEqual(ids('圆O为△ABC的外接圆。',sameLabel),['outerABC']);
+assert.deepEqual(ids('O为△ABC的外心。',sameLabel),['centerABC']);
+assert.deepEqual(ids('作△ABC的外接圆，记为圆ω。',[{...circleABC,aliases:['ω']}]),['outerABC']);
 const axisStep='作线段AB的垂直平分线l。';
 const axis={id:'axis',relation:'perp_bisector',ends:['B','A'],label:'ax',aliases:['l']};
 assert.deepEqual(ids(axisStep,[axis]),['axis']);

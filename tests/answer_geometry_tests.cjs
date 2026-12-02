@@ -142,4 +142,29 @@ for(const [text,ends,line] of [
 for(const text of ['若直线l是弦AB的中垂线。','求证直线l是AB的中垂线。','判断线段AB的中垂线是否为l。',
   '作AA的中垂线l。','线段AB的中垂线为l的平行线。','直线l与AB的中垂线相交。','直线l是AB的垂线。','不要作AB的中垂线l。'])
   test(()=>assert.deepEqual(parse(text),[],text));
+for(const input of ['若H为△ABC的外心。','求证H为△ABC的外心。','作△ABA的外接圆。'])
+  test(()=>assert.deepEqual(parse(input),[],input));
+test(()=>{
+  const model=copy(base),steps=['作 $\\triangle A B C$ 的外接圆，记为圆 $\\omega$。','记H为△BCA的外心。','连接AH。'];
+  const install=()=>geometry.install(model,[{index:1,steps}],construct);
+  const report=install();
+  assert.deepEqual(copy(report.unresolved),[]);
+  const circle=model.objects.find(item=>item.op==='circumcircle'),center=model.objects.find(item=>item.op==='circle_center');
+  assert.equal(circle.label,'ω');assert.deepEqual(copy(center.refs),[circle.id]);
+  assert.equal(install().added.length,0);
+  const radius=model.objects.find(item=>item.label==='AH');
+  const frame=()=>audit.frame(model,construct).engine;
+  model.points.C=[-1,7]; // A, B, C are collinear.
+  for(const item of [circle,center,radius])assert.equal(frame().resolve(item.id),null);
+  model.points.C=[-1,1];
+  for(const item of [circle,center,radius])assert(frame().resolve(item.id));
+});
+test(()=>{
+  const model=copy(base);model.points.C=[-1,7];
+  const steps=['记H为△ABC的外心。','连接AH。'];
+  geometry.install(model,[{index:1,steps}],construct);
+  assert.deepEqual(copy(model.objects.map(n=>n.op)),['circumcircle','circle_center','segment']);
+  model.points.C=[-1,1];
+  assert(model.objects.every(n=>audit.frame(model,construct).engine.resolve(n.id)));
+});
 console.log('PASS answer geometry: '+checks+' dependency, exact-frame, idempotency, shared-part, rejected-fabrication and coverage checks');

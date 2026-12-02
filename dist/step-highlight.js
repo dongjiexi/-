@@ -27,6 +27,24 @@
     const sameEnds=(entry,[a,b])=>entry.ends?.length===2&&
       ((name(entry.ends[0])===a&&name(entry.ends[1])===b)||(name(entry.ends[0])===b&&name(entry.ends[1])===a));
     for(const spec of window.DongAnswerRelations?.parse(text)||[]){
+      if(spec.op==='circumcircle'||spec.op==='circle_center'){
+        const isCenter=spec.op==='circle_center',key=name(isCenter?spec.point:spec.circle);
+        const vertices=spec.vertices.map(name).sort().join('|');
+        const candidates=entries.filter(entry=>entry.relation===spec.op&&entry.ends?.length===3&&
+          entry.ends.map(name).sort().join('|')===vertices);
+        // A named circle and its named centre can both be called O.
+        const sameName=new Set(entries.filter(entry=>owners.get(key)?.has(entry.id)&&
+          (isCenter?entry.relation!=='circumcircle'&&entry.shape?.type!=='circle':
+            entry.relation!=='circle_center'&&entry.shape?.type!=='point')).map(entry=>entry.id));
+        if(key)reserved.add(key);
+        const matches=key?candidates.filter(entry=>sameName.has(entry.id)):candidates;
+        if(matches.length===1&&(!key||sameName.size===1))selected.add(matches[0].id);
+        else{
+          const label=key||(spec.vertices.join('')+' 的外接圆');
+          missing.push(label+(matches.length>1||sameName.size>1?'（名称不唯一）':'（构造关系未确认）'));
+        }
+        continue;
+      }
       if(spec.op==='perp_bisector'){
         const key=name(spec.line),ids=owners.get(key);
         reserved.add(key);
@@ -78,7 +96,7 @@
     return {selected,missing,reserved};
   }
   function select(text, entries) {
-    const aliases=entry=>(Array.isArray(entry.aliases)?entry.aliases.slice(0,12):[]).filter(value=>typeof value==='string'&&value.length<=40&&/^[A-Za-z][0-9′]*(?:[A-Z][0-9′]*)*$/.test(name(value)));
+    const aliases=entry=>(Array.isArray(entry.aliases)?entry.aliases.slice(0,12):[]).filter(value=>typeof value==='string'&&value.length<=40&&/^(?:[A-Za-z][0-9′]*(?:[A-Z][0-9′]*)*|[ωΩγΓ][0-9′]*)$/.test(name(value)));
     const owners=new Map(),ambiguous=new Set();
     for(const entry of entries)for(const label of [entry.label,...aliases(entry)]){
       const key=name(label);if(!key)continue;

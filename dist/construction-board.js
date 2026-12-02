@@ -7,6 +7,22 @@
   const norm=p=>Math.hypot(p.x,p.y),distance=(a,b)=>norm(sub(a,b));
   const validLine=s=>s?.type==='line'&&finitePoint(s.o)&&finitePoint(s.d)&&norm(s.d)>EPS;
   const validCircle=s=>s?.type==='circle'&&finitePoint(s)&&Number.isFinite(s.r)&&s.r>EPS;
+  function circleCenter(shape){
+    if(validCircle(shape))return {type:'point',x:shape.x,y:shape.y};
+    const q=shape?.q;
+    if(shape?.type!=='conic'||!['circle','ellipse'].includes(shape.conicType)||!q||
+      ![q.A,q.B,q.C,q.D,q.E,q.F].every(Number.isFinite)||q.A===0||q.A!==q.C||q.B!==0)return null;
+    const x=-q.D/(2*q.A)||0,y=-q.E/(2*q.A)||0;
+    const constant=q.F/q.A,r2=x*x+y*y-constant;
+    const uncertainty=8*Number.EPSILON*(x*x+y*y+Math.abs(constant));
+    if(r2>uncertainty)return Math.sqrt(r2)>EPS?{type:'point',x,y}:null;
+    if(r2 < -uncertainty)return null;
+    // A point from the defining parameterization preserves a small radius
+    // even when h²+k²-r² has rounded to h²+k² after a large translation.
+    const edge=shape.pointAt?.(0);
+    const radius=edge?Math.hypot(edge.x-x,edge.y-y):Math.sqrt(r2);
+    return Number.isFinite(radius)&&radius>EPS?{type:'point',x,y}:null;
+  }
   const within=(line,t)=>!line.segment&&!line.ray||t>=-EPS&&(!line.segment||t<=1+EPS);
   const linkedCurveLine=object=>['tangent','normal'].includes(object?.role)&&Array.isArray(object.refs)&&object.refs.length===2;
   function angleMeasure(a,vertex,c){
@@ -135,7 +151,7 @@
       try{
         const override=window.DongMotion?.overridden(api.model(),id,null);
         if(override){cache.set(id,override);return override;}
-        if(id==='$conic')result={type:'conic',conicType:api.model()?.type,q:api.coeffs(),pointAt:api.conicPoint,project:api.conicProject};
+        if(id==='$conic')result=api.model()?.isFreeBoard?null:{type:'conic',conicType:api.model()?.type,q:api.coeffs(),pointAt:api.conicPoint,project:api.conicProject};
         else if(id==='$dynamic'){const angle=api.angle(),t=angle*Math.PI/180;result={type:'line',o:api.origin(angle),d:{x:Math.cos(t),y:Math.sin(t)}};}
         else if(id==='$dynamic2'&&api.angle2){const angle=api.angle2(),t=angle*Math.PI/180;result={type:'line',o:api.origin(angle),d:{x:Math.cos(t),y:Math.sin(t)}};}
         else if(String(id).startsWith('feature:'))result=pointValue(api.features().find(p=>p.name===id.slice(8)));
@@ -160,6 +176,7 @@
             }
             if(obj.op==='line_angle'&&a?.type==='point'&&Number.isFinite(obj.angle)){const angle=obj.angle*Math.PI/180;result={type:'line',o:a,d:{x:Math.cos(angle),y:Math.sin(angle)}};}
             if(obj.op==='circle'&&a?.type==='point'&&b?.type==='point')result={type:'circle',x:a.x,y:a.y,r:distance(a,b)};
+            if(obj.op==='circle_center'&&refs.length===1)result=circleCenter(a);
             if(obj.op==='midpoint'&&a?.type==='point'&&b?.type==='point')result=pointValue(mul(add(a,b),.5));
             if(obj.op==='perp_bisector'&&a?.type==='point'&&b?.type==='point'){const d=sub(b,a);if(norm(d)>EPS)result={type:'line',o:mul(add(a,b),.5),d:{x:-d.y,y:d.x}};}
             if(obj.op==='circumcircle'&&a?.type==='point'&&b?.type==='point'&&refs[2]?.type==='point'){
@@ -249,6 +266,7 @@
       if(object.op==='angle_measure')return '角的顶点与某个端点重合，或选取的对象无法确定角度';
       if(object.op==='angle_bisector')return '角的顶点与边上的点须分开，且三个引用都应为点';
       if(object.op==='circumcircle')return '三点重合、共线或接近共线，不能可靠确定圆';
+      if(object.op==='circle_center')return '所选对象须为半径大于零的圆';
       return '构造退化或参数无效';
     }
     function renameObject(id,value){
@@ -260,7 +278,7 @@
       if(objects().some(o=>o.id!==id&&o.label===name)||(api.features?.()||[]).some(p=>p.name===name))throw new Error('该名称已被使用，请换一个名称。');
       // Only migrate named point references when the old name unambiguously
       // resolves to this point. Curve names must never rewrite point bindings.
-      const point=object.kind==='point'||object.kind==='construction'&&['midpoint','inverse','reflect_axis','reflect_center','foot','ellipse_tangent_point','intersection','second_intersection','point_on'].includes(object.op);
+      const point=pointObject(object);
       if(point&&old&&objects().filter(o=>o.label===old).length!==1)throw new Error('原名称存在重复，请先核对图稿，避免改错引用。');
       if(point&&old){
         for(const line of objects())if(line.kind==='through_points'){if(line.a===old)line.a=name;if(line.b===old)line.b=name;}
@@ -279,7 +297,7 @@
     const {state,canvas,ctx,xy}=api,$=id=>document.getElementById(id);
     const engine=createEngine({model:()=>state.model,part:()=>state.activePart,features:api.features,visible:api.visible,coeffs:api.coeffs,origin:api.origin,angle:()=>state.p.theta,angle2:api.angle2,conicPoint:api.conicPoint,conicProject:api.conicProject});
     let tool=null,pending=[],staged=[],selected=null,hover=null,pointer=null,snapPreview=null;
-    const titles={perp_bisector:'垂直平分线',angle_bisector:'角平分线',circumcircle:'三点定圆',point:'点',line:'直线',line_angle:'过点直线',segment:'线段',ray:'射线',circle:'圆',midpoint:'中点',reflect_x:'x 轴对称点',reflect_y:'y 轴对称点',parallel:'平行线',perpendicular:'垂线',intersection:'交点',foot:'垂足',distance:'测距',angle_measure:'角度',tangent:'切线',normal:'法线'};
+    const titles={circle_center:'圆心',perp_bisector:'垂直平分线',angle_bisector:'角平分线',circumcircle:'三点定圆',point:'点',line:'直线',line_angle:'过点直线',segment:'线段',ray:'射线',circle:'圆',midpoint:'中点',reflect_x:'x 轴对称点',reflect_y:'y 轴对称点',parallel:'平行线',perpendicular:'垂线',intersection:'交点',foot:'垂足',distance:'测距',angle_measure:'角度',tangent:'切线',normal:'法线'};
     const hint=text=>{const target=$('dragHint');if(target.textContent!==text)target.textContent=text;};
     const toolButtons=document.querySelectorAll('[data-construct]');
     const toolState=$('nativeToolState'),toolName=$('nativeToolName'),exitTool=$('finishNativeTool');
@@ -308,9 +326,9 @@
       if(shape?.type==='conic'){const q=shape.q,v=q.A*p.x*p.x+q.B*p.x*p.y+q.C*p.y*p.y+q.D*p.x+q.E*p.y+q.F,g=Math.hypot(2*q.A*p.x+q.B*p.y+q.D,q.B*p.x+2*q.C*p.y+q.E);return g>EPS?Math.abs(v)/g:Infinity;}
       return Infinity;
     }
-    function shapeAt(screen,exclude=[],onlyLine=false,onlyCurve=false){
+    function shapeAt(screen,exclude=[],accept=()=>true){
       const p=api.world(screen),unit=(state.view.xmax-state.view.xmin)/state.cssW;
-      return [...engine.objects().map(o=>o.id),'$dynamic','$dynamic2','$conic'].filter(id=>visible(id)&&!exclude.includes(id)).map(id=>({id,shape:engine.resolve(id)})).filter(o=>(!onlyLine||o.shape?.type==='line')&&(!onlyCurve||curveCoefficients(o.shape))).map(o=>({...o,d:shapeDistance(o.shape,p)/unit})).filter(o=>o.d<15).sort((a,b)=>a.d-b.d)[0];
+      return [...engine.objects().map(o=>o.id),'$dynamic','$dynamic2','$conic'].filter(id=>visible(id)&&!exclude.includes(id)).map(id=>({id,shape:engine.resolve(id)})).filter(o=>accept(o.shape)).map(o=>({...o,d:shapeDistance(o.shape,p)/unit})).filter(o=>o.d<15).sort((a,b)=>a.d-b.d)[0];
     }
     const smartSnap=()=>$('geometrySnap')?.checked!==false;
     function pointSnap(screen){
@@ -415,7 +433,7 @@
     function objectList(){
       const box=$('boardObjects');if(!box)return;
       const query=normalizeObjectQuery(objectSearch.value.trim()),all=engine.objects();
-      const names={point:'点',line:'直线',circle:'圆',conic:'圆锥曲线',function:'函数',point_on:'曲线上动点',midpoint:'中点',intersection:'交点',tangent:'切线',normal:'法线',segment:'线段',ray:'射线',distance:'距离',angle_measure:'角度',angle_bisector:'角平分线',reflect_axis:'轴对称点',perpendicular:'垂线',parallel:'平行线'};
+      const names={circle_center:'圆心',circumcircle:'三点外接圆',perp_bisector:'垂直平分线',point:'点',line:'直线',circle:'圆',conic:'圆锥曲线',function:'函数',point_on:'曲线上动点',midpoint:'中点',intersection:'交点',tangent:'切线',normal:'法线',segment:'线段',ray:'射线',distance:'距离',angle_measure:'角度',angle_bisector:'角平分线',reflect_axis:'轴对称点',perpendicular:'垂线',parallel:'平行线'};
       const entries=all.map(object=>{
         const active=api.inCurrentPart(object);
         const reason=engine.invalidReason(object.id)||
@@ -695,6 +713,7 @@
         '再选择角的顶点。',
         '最后选择另一条边上的点。'
       ][pending.length]+' 点空白处可创建新点。';
+      if(tool==='circle_center')return '点击要标记的圆周，圆心会跟随这个圆移动。';
       if(tool==='circumcircle')return `依次选择三个不共线的点（${pending.length}/3）。也可点击空白处新建点。`;
       if(tool==='perp_bisector')return pending.length?'再选另一端点，生成始终平分并垂直于两点连线的直线。':'选择两个不同的点，建立垂直平分线。';
       if(['tangent','normal'].includes(tool))return pending.length?`已选 ${title(pending[0])}。再点曲线上的位置或已有点，创建${titles[tool]}；拖动该点可联动。`:`先点击要作${titles[tool]}的圆或圆锥曲线，再选曲线上的点。`;
@@ -724,8 +743,15 @@
     }
     function click(screen){
       if(!tool)return;
+      if(tool==='circle_center'){
+        const circle=shapeAt(screen,[],circleCenter);
+        if(!circle){hint('请点在圆周上。');return;}
+        const existing=engine.objects().find(o=>o.op==='circle_center'&&o.refs?.[0]===circle.id&&visible(o.id));
+        if(existing){select(existing.id);hint('已选中圆心 '+title(existing.id)+'。');api.render();return;}
+        commit([{id:uid(),kind:'construction',op:tool,refs:[circle.id],label:label('O'),visible:true}]);return;
+      }
       if(['tangent','normal'].includes(tool)){
-        if(!pending.length){const curve=shapeAt(screen,[],false,true);if(!curve){hint('请先点击圆、椭圆、双曲线或抛物线。');return;}pending.push(curve.id);hover=null;hint(instruction());api.render();return;}
+        if(!pending.length){const curve=shapeAt(screen,[],curveCoefficients);if(!curve){hint('请先点击圆、椭圆、双曲线或抛物线。');return;}pending.push(curve.id);hover=null;hint(instruction());api.render();return;}
         const curveId=pending[0],candidate=curveTarget(screen,curveId);if(candidate.error){hint(candidate.error);return;}let ref=candidate.ref;
         if(!ref){
           const obj={id:uid(),kind:'construction',op:'point_on',refs:[curveId],...candidate.parameter,label:label('T'),visible:true};staged.push(obj);ref=obj.id;
@@ -782,7 +808,7 @@
         }else hint(instruction());api.render();return;
       }
       if(['parallel','perpendicular','foot'].includes(tool)&&pending.length){
-        const line=shapeAt(screen,[],true);if(!line){hint('请点击参照直线；不要点击圆。');return;}pending.push(line.id);
+        const line=shapeAt(screen,[],shape=>shape?.type==='line');if(!line){hint('请点击参照直线；不要点击圆。');return;}pending.push(line.id);
       }else pending.push(pickPoint(screen));
       if(pending.length<2){hint(instruction());api.render();return;}
       const a=pendingPoint(pending[0]),b=pendingPoint(pending[1]);
@@ -885,7 +911,7 @@
       if(removed.has(selected))select(null);hint(`已删除 ${removed.size} 个对象（含关联构造）；点击撤销可恢复。`);
     }
     function fromEvent(e){const box=canvas.getBoundingClientRect();return {x:e.clientX-box.left,y:e.clientY-box.top};}
-    canvas.addEventListener('dblclick',e=>{if(tool)return;const found=shapeAt(fromEvent(e),[],false,true),object=found&&engine.getObject(found.id);if(api.editableConic?.(object)){e.preventDefault();api.editConic(object.id);}});
+    canvas.addEventListener('dblclick',e=>{if(tool)return;const found=shapeAt(fromEvent(e),[],curveCoefficients),object=found&&engine.getObject(found.id);if(api.editableConic?.(object)){e.preventDefault();api.editConic(object.id);}});
     canvas.addEventListener('pointerdown',e=>{if(!tool||e.button>0)return;e.stopImmediatePropagation();e.preventDefault();pointer={id:e.pointerId,start:fromEvent(e)};canvas.setPointerCapture(e.pointerId);},{capture:true});
     canvas.addEventListener('pointermove',e=>{if(!tool)return;e.stopImmediatePropagation();const screen=fromEvent(e);if(['tangent','normal'].includes(tool)&&pending.length){const target=curveTarget(screen,pending[0]);hover=target.point||null;snapPreview=hover?{point:hover,label:titles[tool]+'预览 · '+title(pending[0])}:null;}else{snapPreview=pointSnap(screen);hover=snapPreview?.point||api.snap(api.world(screen));if(!snapPreview&&pending.length===1&&['line','line_angle','segment','ray'].includes(tool)){const origin=pendingPoint(pending[0]);if(finitePoint(origin))hover=directionPoint(origin,hover);}}api.render();},{capture:true});
     canvas.addEventListener('pointerleave',()=>{hover=null;snapPreview=null;if($('snapStatus'))$('snapStatus').textContent='';api.render();});
@@ -910,7 +936,7 @@
     }
     return {engine,draw,hit,begin,move,cancelTouch,partChanged,active:()=>!!tool,select,selectedId:()=>selected,refreshObjects:objectList,remove:removeObject,description:id=>describe(engine.resolve(id)),hoverPoint(screen,threshold=14){const found=pointAt(screen,threshold);return found?{name:title(found.id),x:found.x,y:found.y}:null;},reset(){resetPending();clearLocation();resetFilters();tool=null;selected=null;updateToolState();inspector();objectList();}};
   }
-  const pointOps=new Set(['point_on','inverse','midpoint','reflect_axis','reflect_center','foot','ellipse_tangent_point','intersection','second_intersection']);
+  const pointOps=new Set(['circle_center','point_on','inverse','midpoint','reflect_axis','reflect_center','foot','ellipse_tangent_point','intersection','second_intersection']);
   const pointObject=item=>item.kind==='point'||item.kind==='construction'&&pointOps.has(item.op);
   window.DongConstruct={createEngine,intersect,conicShape,pointObject,attach};
 })();

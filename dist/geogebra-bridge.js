@@ -376,7 +376,7 @@
     let serial = 0;
     const originExpression='(0, 0)',originCommands=[];
     const coordinate=(label,axis)=>label===originExpression?0:axis==='x'?api.getXcoord(label):api.getYcoord(label);
-    const labels = new Map(), ids=new Map(), paths=new Map(), anchors = {}, skipped = [], deferred = [],drivers=[],owned=[],visibility=[];
+    const labels = new Map(), ids=new Map(), paths=new Map(), circles=new Set(), anchors = {}, skipped = [], deferred = [],drivers=[],owned=[],visibility=[];
     const active = scene.activePart;
     // Specialised teaching overlays must stay complete until their adapter exists.
     for(const key of ['pairedChord','fixedPoint','loci','locus','locusDefinition','rectangle','rectangularParabola','iteration','hyperbolaIteration','parabolaLocus','parabolaFocalData','inverseLocus','symmetricChord','areaChord','distanceExtrema','dotExtrema','orthogonalChord','problemMotion','circleFold']){
@@ -514,6 +514,7 @@
           const edge = point(finite(item.h) + positive(item.r, 1), item.k, '半径点', visible(item));
           visibility.push({label:c,item},{label:edge,item});
           label = object('Circle(' + c + ',' + edge + ')', item.label || '圆', [193, 91, 135], visible(item));
+          if(label&&Number.isFinite(item.r)&&item.r>1e-9)circles.add(label);
           if(label)paths.set(label,{x:'x('+c+')+Radius('+label+')*cos(tt)',y:'y('+c+')+Radius('+label+')*sin(tt)'});
         } else if(item.kind==='function'){
           const q=item.params||{},n=key=>'('+number(q[key])+')',shift='(x-'+n('h')+')';
@@ -541,6 +542,7 @@
           }
           if(expression){label=object(expression,item.label||'曲线',[15,159,153],visible(item));if(label)paths.set(label,path);}
           else skipped.push(item.label||'参数无效的曲线');
+          if(label&&type==='ellipse'&&aa===bb&&aa>1e-9)circles.add(label);
         } else if(item.kind==='construction'){
           deferred.push(item);
         } else if (item.kind === 'through_points') {
@@ -588,6 +590,7 @@
       }
       if(conic){
         ids.set('$conic',conic);
+        if(scene.type==='circle')circles.add(conic);
         const cx='x('+center+')',cy='y('+center+')';
         if(scene.type==='ellipse')paths.set(conic,{x:cx+'+'+(vertical?axisB:axisA)+'*cos(tt)',y:cy+'+'+(vertical?axisA:axisB)+'*sin(tt)'});
         if(scene.type==='circle')paths.set(conic,{x:cx+'+Radius('+conic+')*cos(tt)',y:cy+'+Radius('+conic+')*sin(tt)'});
@@ -608,6 +611,14 @@
           // GeoGebra's Circle(A,B,C) can remain defined as a line for collinear
           // points. Keep the circumcircle undefined until the triangle recovers.
           else if(item.op==='circumcircle'&&refs.length===3)expression='If(AreCollinear('+refs.join(',')+') == false,Circle('+refs.join(',')+'))';
+          else if(item.op==='circle_center'&&refs.length===1){
+            const curve=refs[0];
+            if(curve===conic&&scene.type==='ellipse'){
+              // The primary ellipse axes are live sliders. A centre is only
+              // defined for this construction while the ellipse is a circle.
+              expression='If('+axisA+' == '+axisB+' && '+axisA+' > 10^(-9),Center('+curve+'))';
+            }else if(circles.has(curve))expression='If(Radius('+curve+') > 10^(-9),Center('+curve+'))';
+          }
           else if(item.op==='angle_bisector'&&refs.length===3)expression='AngleBisector('+refs.join(',')+')';
           else if(names[item.op])expression=names[item.op]+'('+refs.join(',')+')';
           else if(item.op==='intersection'){
@@ -648,6 +659,7 @@
           if(label){
             if(seed){const initial=object(seed,'',[124,90,201],false);if(initial){api.setCoords(label,api.getXcoord(initial),api.getYcoord(initial));api.deleteObject(initial);}api.setPointSize(label,5);}
             if(item.op==='point_on')drivers.push({id:item.id,label});
+            if(['circle','circumcircle'].includes(item.op))circles.add(label);
             if(['circle','circumcircle'].includes(item.op))paths.set(label,{x:'x(Center('+label+'))+Radius('+label+')*cos(tt)',y:'y(Center('+label+'))+Radius('+label+')*sin(tt)'});
             ids.set(item.id,label);if(item.label)labels.set(item.label,label);made++;
           }
