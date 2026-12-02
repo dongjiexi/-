@@ -133,12 +133,22 @@
       throw failure('network', '无法连接云端服务。这不表示访问口令错误。');
     } finally { clearTimeout(timer); }
   }
-  async function probeCloud(){
+  async function probeWithRetry(){
     try{return await probeCloudOnce();}catch(error){
       if(!['network','timeout','service_unavailable'].includes(error.code)||globalThis.navigator?.onLine===false)throw error;
       // Retry only the read-only health endpoint, never accepted inference.
       await new Promise(resolve=>setTimeout(resolve,300));return probeCloudOnce();
     }
+  }
+
+  let pendingProbe=null;
+  function probeCloud(){
+    const url=apiUrl('/api/health'),token=readSession()?.token;
+    if(pendingProbe?.url===url&&pendingProbe.token===token)return pendingProbe.promise;
+    const entry={url,token};
+    entry.promise=probeWithRetry().finally(()=>{if(pendingProbe===entry)pendingProbe=null;});
+    pendingProbe=entry;
+    return entry.promise;
   }
 
   async function authenticate(accessKey) {
